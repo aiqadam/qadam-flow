@@ -9,6 +9,7 @@ import {
   isNil,
   PARENT_RUN_ID_HEADER,
   PARENT_RUN_LOCALE_HEADER,
+  PARENT_RUN_TOKEN_HEADER,
   spreadIfDefined,
 } from '@aiqadam/qadams-framework';
 import { httpClient, HttpMethod } from '@aiqadam/qadams-common';
@@ -165,6 +166,9 @@ export const callFlow = createAction({
         // Inline call's direct field-pass would. Omitted entirely when nothing resolved to a
         // locale, so the consumer's own project-default fallback still applies.
         ...spreadIfDefined(PARENT_RUN_LOCALE_HEADER, parentRunLocale),
+        // This engine's own token proves to the server which run is calling the sub-flow, so the
+        // sub-flow cannot be started from outside (ADR-0007). It goes only to this server's own API.
+        ...spreadIfDefined(PARENT_RUN_TOKEN_HEADER, context.server.token),
       },
       body: {
         data: payload,

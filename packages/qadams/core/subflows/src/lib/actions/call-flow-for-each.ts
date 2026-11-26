@@ -1,4 +1,4 @@
-import { createAction, Property, ExecutionType, FAIL_PARENT_ON_FAILURE_HEADER, FlowStatus, isNil, JOIN_WAITPOINT_MAX_SLOTS, JoinFailurePolicy, JoinResult, PARENT_RUN_ID_HEADER, PARENT_RUN_LOCALE_HEADER, spreadIfDefined } from '@aiqadam/qadams-framework';
+import { createAction, Property, ExecutionType, FAIL_PARENT_ON_FAILURE_HEADER, FlowStatus, isNil, JOIN_WAITPOINT_MAX_SLOTS, JoinFailurePolicy, JoinResult, PARENT_RUN_ID_HEADER, PARENT_RUN_LOCALE_HEADER, PARENT_RUN_TOKEN_HEADER, spreadIfDefined } from '@aiqadam/qadams-framework';
 import { httpClient, HttpMethod } from '@aiqadam/qadams-common';
 import { callableFlowDropdown, CallableFlowRequest, CallableFlowResponse, findFlowByExternalIdOrThrow } from '../common';
 
@@ -110,6 +110,7 @@ export const callFlowForEach = createAction({
         const dispatched = await dispatchChild({
           url: `${context.server.apiUrl}v1/webhooks/${flow.id}`,
           parentRunId: context.run.id,
+          parentRunToken: context.server.token,
           parentRunLocale,
           payload: items[index],
           callbackUrl: slotUrls[index],
@@ -124,7 +125,7 @@ export const callFlowForEach = createAction({
   },
 });
 
-async function dispatchChild({ url, parentRunId, parentRunLocale, payload, callbackUrl }: DispatchChildParams): Promise<{ ok: true } | { ok: false, message: string }> {
+async function dispatchChild({ url, parentRunId, parentRunToken, parentRunLocale, payload, callbackUrl }: DispatchChildParams): Promise<{ ok: true } | { ok: false, message: string }> {
   try {
     await httpClient.sendRequest<CallableFlowRequest>({
       method: HttpMethod.POST,
@@ -136,6 +137,8 @@ async function dispatchChild({ url, parentRunId, parentRunLocale, payload, callb
         // Every child inherits the parent's resolved run locale, same as the single-call
         // `callFlow` action — omitted entirely when nothing resolved to a locale.
         ...spreadIfDefined(PARENT_RUN_LOCALE_HEADER, parentRunLocale),
+        // Proves to the server which run is calling the sub-flow (ADR-0007), as in `callFlow`.
+        ...spreadIfDefined(PARENT_RUN_TOKEN_HEADER, parentRunToken),
       },
       body: {
         data: payload,
@@ -199,6 +202,7 @@ const DISPATCH_CONCURRENCY = 10;
 type DispatchChildParams = {
   url: string;
   parentRunId: string;
+  parentRunToken: string | undefined;
   parentRunLocale: string | null;
   payload: unknown;
   callbackUrl: string;
