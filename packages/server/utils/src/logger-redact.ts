@@ -17,6 +17,8 @@ export const loggerRedact: RedactConfig = {
         'req.headers.authorization',
         'req.headers.cookie',
         'req.headers["x-api-key"]',
+        // The calling engine's token, sent by queue-mode Call Flow (ADR-0007).
+        'req.headers["ap-parent-run-token"]',
         'req.headers["set-cookie"]',
         'res.headers["set-cookie"]',
 

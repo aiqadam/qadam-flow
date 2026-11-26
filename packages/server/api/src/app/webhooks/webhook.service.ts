@@ -14,6 +14,7 @@ import { triggerSourceService } from '../trigger/trigger-source/trigger-source-s
 import { engineResponseWatcher } from '../workers/engine-response-watcher'
 import { jobQueue, JobType } from '../workers/job-queue/job-queue'
 import { payloadOffloader } from '../workers/payload-offloader'
+import { callableFlowIngress, ParentCallVerdict } from './callable-flow-ingress'
 import { webhookBackpressureService } from './webhook-backpressure-service'
 import { webhookHandshake } from './webhook-handshake'
 
@@ -59,6 +60,8 @@ export const webhookService = {
         parentSlotId,
         timeoutMs,
         inheritedRunLocale,
+        callableFlowBody,
+        parentRunToken,
     }: HandleWebhookParams): Promise<EngineHttpResponse> {
         return tracer.startActiveSpan('webhook.service.handle', {
             attributes: {
@@ -106,6 +109,32 @@ export const webhookService = {
                 span.setAttribute('webhook.projectId', flow.projectId)
                 const flowVersionIdToRun = await webhookService.getFlowVersionIdToRun(flowVersionToRun, flow)
                 span.setAttribute('webhook.flowVersionId', flowVersionIdToRun)
+
+                // Before the handshake, `data()` and any sample save: a refused caller must not get a
+                // file stored, a sample recorded or a handshake answered (ADR-0007).
+                const callableFlowVerdict = await verifyCallableFlowCaller({
+                    flow,
+                    flowVersionIdToRun,
+                    flowVersionToRun,
+                    async,
+                    execute,
+                    rawPayload: !isNil(payload),
+                    callableFlowBody,
+                    parentRunId,
+                    parentRunToken,
+                    logger: pinoLogger,
+                })
+                if (!callableFlowVerdict.verified) {
+                    pinoLogger.warn({ flowId, reason: callableFlowVerdict.reason }, 'Refusing a webhook call to a callable flow from an unverified caller')
+                    span.setAttribute('webhook.callableFlowRefused', callableFlowVerdict.reason)
+                    return {
+                        status: StatusCodes.NOT_FOUND,
+                        body: {},
+                        headers: {
+                            [webhookHeader]: webhookRequestId,
+                        },
+                    }
+                }
 
                 const response = await webhookHandshake.handleHandshakeRequest({
                     payload: (payload ?? await data(flow.projectId)) as TriggerPayload,
@@ -220,6 +249,30 @@ export const webhookService = {
             }
         })
     },
+}
+
+/**
+ * Applies to every caller of `handleWebhook`, not only the public routes: the in-process callers
+ * (MCP, Tables, long polling) never legitimately target a `callableFlow` flow, and a
+ * Tables webhook can be pointed at any flow id.
+ */
+async function verifyCallableFlowCaller({ flow, flowVersionIdToRun, flowVersionToRun, async, execute, rawPayload, callableFlowBody, parentRunId, parentRunToken, logger }: VerifyCallableFlowCallerParams): Promise<ParentCallVerdict> {
+    const ingress = callableFlowIngress(logger)
+    const isCallable = await ingress.isCallableFlowVersion({
+        flowVersionId: flowVersionIdToRun,
+        immutable: flowVersionToRun === WebhookFlowVersionToRun.LOCKED_FALL_BACK_TO_LATEST && flowVersionIdToRun === flow.publishedVersionId,
+    })
+    if (!isCallable) {
+        return { verified: true }
+    }
+    return ingress.verifyParentCall({
+        flow,
+        productionAsyncRoute: async && execute && flowVersionToRun === WebhookFlowVersionToRun.LOCKED_FALL_BACK_TO_LATEST,
+        rawPayload,
+        body: callableFlowBody?.(),
+        parentRunId,
+        parentRunToken,
+    })
 }
 
 async function handleAsync(params: AsyncWebhookParams): Promise<EngineHttpResponse> {
@@ -461,6 +514,23 @@ type HandleWebhookParams = {
     parentSlotId?: string
     timeoutMs?: number
     inheritedRunLocale?: string
+    // Read lazily: only a `callableFlow` target needs it (`extractCallableFlowBody`).
+    callableFlowBody?: () => Record<string, unknown> | undefined
+    // The calling engine's token (`ap-parent-run-token`), checked only for a `callableFlow` target.
+    parentRunToken?: string
+}
+
+type VerifyCallableFlowCallerParams = {
+    flow: Flow
+    flowVersionIdToRun: FlowVersionId
+    flowVersionToRun: WebhookFlowVersionToRun
+    async: boolean
+    execute: boolean
+    rawPayload: boolean
+    callableFlowBody: (() => Record<string, unknown> | undefined) | undefined
+    parentRunId: string | undefined
+    parentRunToken: string | undefined
+    logger: FastifyBaseLogger
 }
 
 type ResolveParentAttachmentParams = {

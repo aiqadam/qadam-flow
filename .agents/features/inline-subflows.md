@@ -103,7 +103,7 @@ streaming does not apply to nested inline children in this version).
 ### Response semantics
 
 `returnResponse` (`respond.ts`) already POSTs to a stored `callbackUrl` for the queue path. When no
-`callbackUrl` was stored (inline path, or a flow hit directly via `/v1/webhooks/:flowId/sync`), it
+`callbackUrl` was stored (inline path, or a queue-mode call that does not wait for the response), it
 now calls `context.run.stop({ response: { status: 200, body: { status: 'success', data } } })` —
 the existing SDK primitive for "stop the flow and hand back a response synchronously". This sets
 `FlowExecutorContext.verdict.stopResponse`, which `inline-flow-executor.ts` reads directly (no RPC,

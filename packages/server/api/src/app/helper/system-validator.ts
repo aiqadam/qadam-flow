@@ -79,6 +79,7 @@ const systemPropValidators: {
     [AppSystemProp.RUNS_METADATA_UPDATE_CONCURRENCY]: numberValidator,
     [AppSystemProp.SYNC_WEBHOOK_BACKPRESSURE_ENABLED]: booleanValidator,
     [AppSystemProp.SYNC_WEBHOOK_BACKPRESSURE_RETRY_AFTER_SECONDS]: positiveIntegerValidator,
+    [AppSystemProp.CALLABLE_FLOW_LEGACY_FIRE_AND_FORGET_ENABLED]: booleanValidator,
     [AppSystemProp.LOKI_PASSWORD]: stringValidator,
     [AppSystemProp.LOKI_URL]: urlValidator,
     [AppSystemProp.LOKI_USERNAME]: stringValidator,

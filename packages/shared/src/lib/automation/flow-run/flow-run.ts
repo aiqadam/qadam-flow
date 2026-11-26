@@ -27,6 +27,10 @@ export function truncateFailedStepMessage(
 export const PARENT_RUN_ID_HEADER = 'ap-parent-run-id'
 export const FAIL_PARENT_ON_FAILURE_HEADER = 'ap-fail-parent-on-failure'
 export const RAW_PAYLOAD_HEADER = 'ap-raw-payload'
+// The calling engine's own token, sent by a queue-mode `callFlow` / `callFlowForEach` so the server
+// can prove which run is calling a `callableFlow` sub-flow (ADR-0007). The webhook converter strips
+// it from every payload, so it never reaches a run's data.
+export const PARENT_RUN_TOKEN_HEADER = 'ap-parent-run-token'
 // The parent's own resolved run locale (see `EngineConstants#getRunLocale`), sent by a queue-mode
 // `callFlow` submission so the child's locale chain has something to inherit from before falling
 // back to its own project's `defaultLocale` — mirrors the inline-child path in
