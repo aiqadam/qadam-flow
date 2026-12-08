@@ -28,8 +28,8 @@ that knows its flow id:
     parent inline). A token that does not verify is refused, never retried as a call without one. A
     call without a token can only come from a step pinned before 0.5.0 (the *legacy* proof): it is
     matched only against such steps. Its weakest case, a call with no `callbackUrl`, is refused
-    once the operator sets `AP_CALLABLE_FLOW_LEGACY_FIRE_AND_FORGET_ENABLED=false`; a legacy call
-    with a `callbackUrl` keeps the callback proof below either way;
+    unless the operator sets `AP_CALLABLE_FLOW_LEGACY_FIRE_AND_FORGET_ENABLED=true` (default
+    `false`); a legacy call with a `callbackUrl` keeps the callback proof below either way;
   - that flow version contains a Call Flow or Call Flow for Each step that targets this flow, or whose
     target is an expression, and that is neither skipped nor fixed to Inline mode;
   - when the body has no `callbackUrl` key, one of those steps may really make a call that does not
@@ -109,21 +109,23 @@ waitpoint API already relies on that binding to decide whether an engine may act
 ### Option F — The engine token for new releases, the legacy proof for steps pinned before them (chosen)
 
 The rules in the Decision: Option A for the steps that can send nothing more, and a run-bound proof
-for every step pinned from 0.5.0, with a switch that removes the weak half of Option A (calls that
-do not wait) once no such legacy step is left.
+for every step pinned from 0.5.0. The weak half of Option A (calls that do not wait) is off by
+default, behind a switch an operator may turn on while re-publishing such steps.
 
 - **The token proves the exact parent.** It is signed by the server, names the job's run, and is
   scoped to the project. A forged `ap-parent-run-id` or a run id read from an approval link proves
   nothing without the token of that run's own job.
 - **No new secret, no engine change.** The token already exists and already reaches every qadam; the
   subflows release only adds a header to the request it already sends to this server's own API.
-- **Nothing breaks.** Pinned steps keep the legacy proof until their parent is re-published; the
-  server logs a warning once per parent version that still relies on it, which is how an operator
-  finds what to re-publish before switching legacy fire-and-forget calls off.
+- **Secure by default, with one break that is cheap to fix.** Inline calls and waiting queue calls
+  keep working on any pin. A queue call pinned before 0.5.0 that does not wait stops until its parent
+  is re-published on 0.5.0, which ships in the same release. The server logs a warning once per
+  parent version and target, both for such a call it refused and for a legacy call it accepted, which
+  is how an operator finds what to re-publish. The switch exists for an operator who cannot
+  re-publish at once; turning it on is their decision to keep the gap open for that time.
 - **The switch covers only what is weak.** A legacy waiting call is bound to a waitpoint that only
   the parent's own call step created, and whose URL only the child it called receives; it needs no
-  switch. Keeping it working after the switch is off means turning the switch off breaks nothing
-  for a parent that waits.
+  switch, so the default breaks nothing for a parent that waits.
 
 ### Option A — Verify the parent from signals pinned releases already send (kept, for legacy steps only)
 
@@ -191,21 +193,23 @@ breakable.
   `docs/install/configuration/breaking-changes.mdx` and the platform-level changeset that goes with
   it (`.agents/rules/versioning.md`). The way out is a Webhook-trigger flow in front of the sub-flow,
   which makes the public entry point explicit.
+- **Breaking for a queue-mode Call Flow step pinned before 0.5.0 that does not wait for the
+  response.** Its flow must be re-published on subflows 0.5.0 or later, or the operator turns the
+  switch on until it is. The same breaking-changes entry says so.
 - **A few more reads, for `callableFlow` flows only.** The parent row (or its `pending_run_owner`
   entry), the parent's flow version, and the waitpoint when there is a `callbackUrl`. Other flows pay
   one trigger-type check, cached per locked version, since a locked version is never edited.
 - **`pending_run_owner` gains the parent's `flowVersionId`.** An entry written by a server older than
   this change has no version to check, so a call from that parent is refused until its row is flushed
   (the window #509 describes, normally well under a second, at most `FLOW_TIMEOUT_SECONDS`).
-- **What remains, while the legacy proof is on.** For a parent whose Call Flow step is pinned before
+- **What remains if an operator turns the switch on.** For a parent whose Call Flow step is pinned before
   0.5.0 and may call the sub-flow without waiting (its `waitForResponse` off or set by an expression,
   its target this flow or an expression), the id of an unfinished run of that parent is enough to
   start the sub-flow fire-and-forget with any payload, though not to read its result or redirect it.
   Run ids are not published, but they are not secrets either: they appear in run links and in resume
   URLs, and "not finished" has no time limit (a parent waiting on an approval stays PAUSED with no
-  cap). Re-publishing such parents on 0.5.0 and setting
-  `AP_CALLABLE_FLOW_LEGACY_FIRE_AND_FORGET_ENABLED=false` removes it. With the switch off, what is
-  left is what a project member or an engine of the project can already do: a qadam running in a
+  cap). Re-publishing such parents on 0.5.0 and turning the switch back off removes it. With the
+  switch off, the default, what is left is what a project member or an engine of the project can already do: a qadam running in a
   parent's own job holds that job's token, and a legacy waiting call's callback URL is held by the
   child run it was sent to, whose trigger output project members can read.
 - **The token travels only to this server's own API** (`context.server.apiUrl`), in a header that the
@@ -245,8 +249,8 @@ breakable.
 - In the same change: integration tests for a valid token, a token of another run or project or of
   another principal type, a malformed token without fallback, a token of the job that started the
   parent inline, a call without the token to a 0.5.0 step, a claimed slot, and the switch.
-- A follow-up change, in or right after the 2.0.0 release (ADR-0001 gate 7 keeps a floor at or
-  below the platform version): `@aiqadam/qadam-subflows` 0.5.0 sends the token, with
-  `minimumSupportedRelease` 2.0.0. Until then every step is on the legacy proof.
-- A later platform major turns `AP_CALLABLE_FLOW_LEGACY_FIRE_AND_FORGET_ENABLED` off by default, then
-  removes the legacy proof.
+- A follow-up change in the 2.0.0 release (ADR-0001 gate 7 keeps a floor at or below the platform
+  version, so it merges once the platform version is 2.0.0): `@aiqadam/qadam-subflows` 0.5.0 sends
+  the token, with `minimumSupportedRelease` 2.0.0. It must ship in the same release, because with
+  the switch off by default a legacy step that does not wait has no other way back.
+- A later platform major removes the legacy proof and the switch.
