@@ -1,7 +1,7 @@
 /// <reference types="vitest/globals" />
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ExecutionType, FlowStatus, FlowTriggerType, PARENT_RUN_LOCALE_HEADER, PopulatedFlow } from '@aiqadam/qadams-framework'
+import { ExecutionType, FlowStatus, FlowTriggerType, PARENT_RUN_LOCALE_HEADER, PARENT_RUN_TOKEN_HEADER, PopulatedFlow } from '@aiqadam/qadams-framework'
 
 const sendRequest = vi.fn()
 
@@ -93,5 +93,15 @@ describe('callFlow (queue mode) forwards the parent run locale header', () => {
 
         const call = sendRequest.mock.calls[0][0] as { headers: Record<string, string> }
         expect(call.headers[PARENT_RUN_LOCALE_HEADER]).toBeUndefined()
+    })
+
+    it('sends the engine token as the parent run token, so the server can verify the caller (ADR-0007)', async () => {
+        const { callFlow } = await import('../src/lib/actions/call-flow')
+        const context = buildContext({ locale: async () => null })
+
+        await callFlow.run(context)
+
+        const call = sendRequest.mock.calls[0][0] as { headers: Record<string, string> }
+        expect(call.headers[PARENT_RUN_TOKEN_HEADER]).toBe('test-token')
     })
 })

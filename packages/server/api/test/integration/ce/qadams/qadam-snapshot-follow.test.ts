@@ -1,4 +1,4 @@
-import { PinMetadata } from '@aiqadam/server-utils'
+import { apVersionUtil, PinMetadata } from '@aiqadam/server-utils'
 import { FlowAction, FlowActionType, FlowStatus, FlowTrigger, FlowTriggerType, FlowVersion, FlowVersionState, PropertyExecutionType } from '@aiqadam/shared'
 import { FastifyInstance } from 'fastify'
 import { PinFallbackSeams } from '../../../../src/app/qadams/pin-moves/qadam-pin-fallback-seams'
@@ -204,11 +204,19 @@ describe('qadamSnapshotFollow.run', () => {
     // The test process runs the release version in the root package.json, so the pass sees a release
     // instance and must not move a release pin even when an operator sets `follow` (ADR-0004).
     it('does not move a release pin on the release test instance, even with policy follow', async () => {
+        // A release instance, stated rather than inherited: CI runs the suite as the build it tests,
+        // a `<next>-main.<n>` snapshot (ADR-0008).
         const ctx = await createTestContext(app)
         const { flowVersion } = await seedFlow({ ctx, pins: ['0.4.2'] })
         process.env.AP_QADAM_SNAPSHOT_POLICY = 'follow'
 
-        await qadamSnapshotFollow({ log: app.log, seams: fakeSeams({ imageVersion: '0.4.5' }) }).run()
+        const release = vi.spyOn(apVersionUtil, 'getCurrentRelease').mockReturnValue('1.1.0')
+        try {
+            await qadamSnapshotFollow({ log: app.log, seams: fakeSeams({ imageVersion: '0.4.5' }) }).run()
+        }
+        finally {
+            release.mockRestore()
+        }
 
         expect(await db.find('qadam_pin_move', { platformId: ctx.platform.id })).toEqual([])
         expect(pinsOf({ flowVersion: await db.findOneByOrFail<FlowVersion>('flow_version', { id: flowVersion.id }) })).toEqual(['0.4.2'])
