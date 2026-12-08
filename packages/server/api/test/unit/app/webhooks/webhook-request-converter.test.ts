@@ -1,5 +1,5 @@
 import { apId, FAIL_PARENT_ON_FAILURE_HEADER, PARENT_RUN_ID_HEADER, PARENT_RUN_LOCALE_HEADER } from '@aiqadam/shared'
-import { extractHeaderFromRequest, isBinaryContentType } from '../../../../src/app/webhooks/webhook-request-converter'
+import { extractCallableFlowBody, extractHeaderFromRequest, isBinaryContentType, parseCallbackUrlProof } from '../../../../src/app/webhooks/webhook-request-converter'
 
 describe('isBinaryContentType', () => {
     it.each([
@@ -245,5 +245,86 @@ describe('extractHeaderFromRequest', () => {
             const result = extractHeaderFromRequest(request)
             expect(result.inheritedRunLocale).toBeUndefined()
         })
+    })
+})
+
+describe('parseCallbackUrlProof', () => {
+    it('returns the waitpoint, and no slot, for a plain resume URL of the claimed parent', () => {
+        const parentRunId = apId()
+        const waitpointId = apId()
+
+        const parsed = parseCallbackUrlProof({ callbackUrl: `https://example.com/api/v1/flow-runs/${parentRunId}/waitpoints/${waitpointId}`, parentRunId })
+
+        expect(parsed?.proof).toEqual({ waitpointId })
+        expect(parsed?.url.origin).toBe('https://example.com')
+    })
+
+    it.each([
+        ['a `/sync` resume URL', '/sync'],
+        ['a trailing slash', '/'],
+    ])('reads the waitpoint, and no slot, from %s (the ingress check then compares the exact path)', (_label, suffix) => {
+        const parentRunId = apId()
+        const waitpointId = apId()
+
+        const parsed = parseCallbackUrlProof({ callbackUrl: `https://example.com/api/v1/flow-runs/${parentRunId}/waitpoints/${waitpointId}${suffix}`, parentRunId })
+
+        expect(parsed?.proof).toEqual({ waitpointId })
+    })
+
+    it('returns the slot of a Call Flow for Each join URL', () => {
+        const parentRunId = apId()
+        const waitpointId = apId()
+        const slotId = apId()
+
+        const parsed = parseCallbackUrlProof({ callbackUrl: `https://example.com/api/v1/flow-runs/${parentRunId}/waitpoints/${waitpointId}/slots/${slotId}`, parentRunId })
+
+        expect(parsed?.proof).toEqual({ waitpointId, slotId })
+    })
+
+    it.each([
+        ['an unparseable string', (): string => 'not a url'],
+        ['a URL of another run', (): string => `https://example.com/api/v1/flow-runs/${apId()}/waitpoints/${apId()}`],
+        ['a URL that is not a resume URL', (): string => 'https://example.com/api/v1/flows'],
+        ['a waitpoint id that is not an id', (parentRunId: string): string => `https://example.com/api/v1/flow-runs/${parentRunId}/waitpoints/..%2F..`],
+        ['a slot id that is not an id', (parentRunId: string): string => `https://example.com/api/v1/flow-runs/${parentRunId}/waitpoints/${apId()}/slots/..%2F..`],
+        ['an empty slot id', (parentRunId: string): string => `https://example.com/api/v1/flow-runs/${parentRunId}/waitpoints/${apId()}/slots/`],
+        ['a `/sync` URL of another run', (): string => `https://example.com/api/v1/flow-runs/${apId()}/waitpoints/${apId()}/sync`],
+        ['extra path segments after the slot', (parentRunId: string): string => `https://example.com/api/v1/flow-runs/${parentRunId}/waitpoints/${apId()}/slots/${apId()}/extra`],
+    ])('returns undefined for %s', (_label, build) => {
+        const parentRunId = apId()
+
+        expect(parseCallbackUrlProof({ callbackUrl: build(parentRunId), parentRunId })).toBeUndefined()
+    })
+})
+
+describe('extractCallableFlowBody', () => {
+    it('returns a JSON object body as it is', () => {
+        const body = { data: { a: 1 }, callbackUrl: 'https://example.com' }
+        const request = { isMultipart: (): boolean => false, body }
+
+        expect(extractCallableFlowBody(request)).toBe(body)
+    })
+
+    it('returns undefined for a multipart request, before any part is read', () => {
+        const request = {
+            isMultipart: (): boolean => true,
+            get body(): unknown {
+                throw new Error('a multipart body must not be read')
+            },
+        }
+
+        expect(extractCallableFlowBody(request)).toBeUndefined()
+    })
+
+    it.each([
+        ['an array', [{ data: {} }]],
+        ['a string', 'data'],
+        ['a Buffer', Buffer.from('{}')],
+        ['null', null],
+        ['no body', undefined],
+    ])('returns undefined for %s', (_label, body) => {
+        const request = { isMultipart: (): boolean => false, body }
+
+        expect(extractCallableFlowBody(request)).toBeUndefined()
     })
 })

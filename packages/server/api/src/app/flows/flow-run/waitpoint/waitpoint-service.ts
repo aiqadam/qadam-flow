@@ -200,6 +200,18 @@ export const waitpointService = (log: FastifyBaseLogger) => ({
     },
 
     /**
+     * Whether a run belongs to the engine job whose token names `callerRunId`: the job's own run,
+     * or a run it started inline (see `assertCallerOwnsRun`). Used to verify the run a queue-mode
+     * Call Flow names as its parent against the token it sends (ADR-0007).
+     */
+    async isRunOwnedByCallerJob({ flowRunId, projectId, callerRunId }: IsRunOwnedByCallerJobParams): Promise<boolean> {
+        if (flowRunId === callerRunId) {
+            return true
+        }
+        return isRunDescendantOfCallerJob({ flowRunId, projectId, callerRunId })
+    },
+
+    /**
      * The proof behind a child's `parentSlotId` (#374), the join counterpart of
      * `existsPendingWebhookWaitpoint`: `parentWaitpointId` must name a PENDING WEBHOOK join waitpoint
      * on the parent, and `parentSlotId` a PENDING slot of that same waitpoint. A child holding one slot
@@ -208,13 +220,13 @@ export const waitpointService = (log: FastifyBaseLogger) => ({
     async findVerifiedParentJoinSlot({ parentRunId, parentWaitpointId, parentSlotId, projectId }: FindVerifiedParentJoinSlotParams): Promise<VerifiedParentJoin> {
         const waitpoint = await waitpointRepo().findOneBy({ id: parentWaitpointId, flowRunId: parentRunId, projectId, status: WaitpointStatus.PENDING, type: PauseType.WEBHOOK })
         if (isNil(waitpoint)) {
-            return { waitpointProven: false, isJoin: false, slotProven: false }
+            return { waitpointProven: false, isJoin: false, slotProven: false, slotClaimed: false, stepName: undefined }
         }
         if (isNil(waitpoint.join)) {
-            return { waitpointProven: true, isJoin: false, slotProven: false }
+            return { waitpointProven: true, isJoin: false, slotProven: false, slotClaimed: false, stepName: waitpoint.stepName }
         }
-        const slotProven = !isNil(parentSlotId) && await waitpointSlotRepo().existsBy({ id: parentSlotId, waitpointId: waitpoint.id, projectId, status: WaitpointSlotStatus.PENDING })
-        return { waitpointProven: true, isJoin: true, slotProven }
+        const slot = isNil(parentSlotId) ? null : await waitpointSlotRepo().findOne({ select: { id: true, childRunId: true }, where: { id: parentSlotId, waitpointId: waitpoint.id, projectId, status: WaitpointSlotStatus.PENDING } })
+        return { waitpointProven: true, isJoin: true, slotProven: !isNil(slot), slotClaimed: !isNil(slot?.childRunId), stepName: waitpoint.stepName }
     },
 
     async claimSlot({ slotId, waitpointId, projectId, childRunId }: ClaimSlotParams): Promise<boolean> {
@@ -270,6 +282,15 @@ async function insertWaitpointRow({ entityManager, id, params }: InsertWaitpoint
         })
         .orIgnore()
         .execute()
+}
+
+/**
+ * The path of a waitpoint's resume URL (and of a join slot's), relative to the API base: what the
+ * waitpoint controller hands out and what a Call Flow callback must match (ADR-0007).
+ */
+export function buildWaitpointResumePath({ flowRunId, waitpointId, slotId }: BuildWaitpointResumePathParams): string {
+    const waitpointPath = `v1/flow-runs/${flowRunId}/waitpoints/${waitpointId}`
+    return isNil(slotId) ? waitpointPath : `${waitpointPath}/slots/${slotId}`
 }
 
 async function insertSlots({ entityManager, waitpoint, count }: InsertSlotsParams): Promise<WaitpointSlot[]> {
@@ -368,6 +389,14 @@ type AssertCallerOwnsRunParams = {
     log: FastifyBaseLogger
 }
 
+type IsRunOwnedByCallerJobParams = IsRunDescendantOfCallerJobParams
+
+type BuildWaitpointResumePathParams = {
+    flowRunId: string
+    waitpointId: string
+    slotId?: string
+}
+
 type IsRunDescendantOfCallerJobParams = {
     flowRunId: ApId
     projectId: ApId
@@ -397,6 +426,10 @@ type VerifiedParentJoin = {
     waitpointProven: boolean
     isJoin: boolean
     slotProven: boolean
+    // A slot already holds a child once one claimed it; `claimJoinSlot` decides what a second
+    // child for it means, the callable-flow ingress refuses it outright.
+    slotClaimed: boolean
+    stepName: string | undefined
 }
 
 type ClaimSlotParams = {

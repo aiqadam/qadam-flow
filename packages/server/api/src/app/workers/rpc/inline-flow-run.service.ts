@@ -4,7 +4,6 @@ import {
     FlowRunDispatchMode,
     FlowRunStatus,
     FlowStatus,
-    FlowTriggerType,
     INLINE_SUBFLOW_DEPTH_LIMIT,
     isNil,
     StartInlineFlowRunRequest,
@@ -16,9 +15,7 @@ import { findParentRun, flowRunRepo, ParentRun } from '../../flows/flow-run/flow
 import { flowRunSideEffects } from '../../flows/flow-run/flow-run-side-effects'
 import { flowVersionService } from '../../flows/flow-version/flow-version.service'
 import { projectService } from '../../project/project-service'
-
-const CALLABLE_FLOW_QADAM_NAME = '@aiqadam/qadam-subflows'
-const CALLABLE_FLOW_TRIGGER_NAME = 'callableFlow'
+import { callableFlowIngress } from '../../webhooks/callable-flow-ingress'
 
 export const inlineFlowRunService = (log: FastifyBaseLogger) => ({
     async start(request: StartInlineFlowRunRequest): Promise<StartInlineFlowRunResult> {
@@ -43,11 +40,7 @@ export const inlineFlowRunService = (log: FastifyBaseLogger) => ({
             return { ok: false, error: 'The selected subflow has no published version.' }
         }
         const flowVersion = await flowVersionService(log).getOneOrThrow(flowVersionId)
-        const trigger = flowVersion.trigger
-        const isCallableFlowTrigger = trigger.type === FlowTriggerType.PIECE
-            && trigger.settings.qadamName === CALLABLE_FLOW_QADAM_NAME
-            && trigger.settings.triggerName === CALLABLE_FLOW_TRIGGER_NAME
-        if (!isCallableFlowTrigger) {
+        if (!callableFlowIngress(log).isCallableFlowTrigger(flowVersion.trigger)) {
             return { ok: false, error: 'The selected flow does not have a "Callable Flow" trigger.' }
         }
 

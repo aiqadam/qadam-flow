@@ -121,7 +121,7 @@ const flowRunLegacyResumeRepo = repoFactory<LegacyResumeFlowRun>(FlowRunEntity)
 export async function findParentRun({ parentRunId, projectId, log }: FindParentRunParams): Promise<ParentRun | null> {
     const persistedParentRun = await flowRunRepo().findOneBy({ id: parentRunId, projectId })
     if (!isNil(persistedParentRun)) {
-        return { parentRunId: persistedParentRun.parentRunId, persisted: true }
+        return { parentRunId: persistedParentRun.parentRunId, persisted: true, status: persistedParentRun.status, flowVersionId: persistedParentRun.flowVersionId }
     }
 
     const { data: pendingOwner, error } = await tryCatch(() => distributedStore.get<PendingRunOwner>(getPendingRunOwnerKey(parentRunId)))
@@ -133,7 +133,7 @@ export async function findParentRun({ parentRunId, projectId, log }: FindParentR
     if (isNil(pendingOwner) || pendingOwner.projectId !== projectId) {
         return null
     }
-    return { parentRunId: pendingOwner.parentRunId, persisted: false }
+    return { parentRunId: pendingOwner.parentRunId, persisted: false, status: undefined, flowVersionId: pendingOwner.flowVersionId }
 }
 
 export const flowRunService = (log: FastifyBaseLogger) => ({
@@ -1003,6 +1003,7 @@ async function persistOrQueueRun({ flowRun, environment, log }: PersistOrQueueRu
             await distributedStore.put(getPendingRunOwnerKey(flowRun.id), {
                 projectId: flowRun.projectId,
                 parentRunId: flowRun.parentRunId,
+                flowVersionId: flowRun.flowVersionId,
             }, PENDING_RUN_OWNER_TTL_SECONDS)
             await runsMetadataQueue(log).add(flowRun)
             return flowRun
@@ -1098,11 +1099,16 @@ export type FindParentRunParams = {
 export type ParentRun = {
     parentRunId?: string
     persisted: boolean
+    // `undefined` while the row is still owed by the runs-metadata queue (#509).
+    status: FlowRunStatus | undefined
+    // `undefined` only for a pending entry written before this field existed.
+    flowVersionId: string | undefined
 }
 
 type PendingRunOwner = {
     projectId: string
     parentRunId?: string
+    flowVersionId?: string
 }
 
 type ListParams = {

@@ -11,6 +11,7 @@ import {
     localeUtil,
     PARENT_RUN_ID_HEADER,
     PARENT_RUN_LOCALE_HEADER,
+    PARENT_RUN_TOKEN_HEADER,
     tryCatchSync,
 } from '@aiqadam/shared'
 import { FastifyBaseLogger, FastifyRequest } from 'fastify'
@@ -60,25 +61,73 @@ export async function convertRequest(
     const isBinary = isBinaryContentType(contentType) && Buffer.isBuffer(request.body)
     return {
         method: request.method,
-        headers: request.headers as Record<string, string>,
+        // The `EventPayload` contract has always been flat string headers (the cast predates ADR-0007).
+        headers: withoutParentRunToken(request.headers as Record<string, string>),
         body: await convertBody(request, projectId, flowId),
         queryParams: request.query as Record<string, string>,
         rawBody: isBinary ? undefined : request.rawBody,
     }
 }
 
-export function extractHeaderFromRequest(request: FastifyRequest): Pick<FlowRun, 'parentRunId' | 'failParentOnFailure'> & { parentWaitpointId?: string, parentSlotId?: string, inheritedRunLocale?: string } {
+export function extractHeaderFromRequest(request: FastifyRequest): ExtractedRequestHeaders {
     const parentRunIdHeader = request.headers[PARENT_RUN_ID_HEADER]
     const parentRunId = typeof parentRunIdHeader === 'string' ? parentRunIdHeader : undefined
     const proof = extractParentWaitpointProofFromBody({ body: request.body, parentRunId })
     const inheritedRunLocaleHeader = request.headers[PARENT_RUN_LOCALE_HEADER]
+    const parentRunTokenHeader = request.headers[PARENT_RUN_TOKEN_HEADER]
     return {
         parentRunId,
         failParentOnFailure: request.headers[FAIL_PARENT_ON_FAILURE_HEADER] === 'true',
         parentWaitpointId: proof?.waitpointId,
         parentSlotId: proof?.slotId,
         inheritedRunLocale: extractInheritedRunLocale(inheritedRunLocaleHeader),
+        parentRunToken: typeof parentRunTokenHeader === 'string' ? parentRunTokenHeader : undefined,
+        // Every route spreads this function's result, so each one hands `handleWebhook` the body a
+        // callable flow is checked against (ADR-0007); a caller without it is refused there.
+        callableFlowBody: () => extractCallableFlowBody(request),
     }
+}
+
+/**
+ * Parses a call-flow `callbackUrl` into the waitpoint (and join slot) it names, requiring the run in
+ * the URL to be `parentRunId`. Returns the parsed URL as well, so a caller that must also bind the
+ * URL to this server's own address (`callable-flow-ingress.ts`) checks the same value.
+ */
+export function parseCallbackUrlProof({ callbackUrl, parentRunId }: ParseCallbackUrlProofParams): ParsedCallbackUrlProof | undefined {
+    const { data: url } = tryCatchSync(() => new URL(callbackUrl))
+    if (isNil(url)) {
+        return undefined
+    }
+    const match = CALLBACK_URL_WAITPOINT_PATH_PATTERN.exec(url.pathname)
+    if (isNil(match) || isNil(match.groups)) {
+        return undefined
+    }
+    const parsedFlowRunId = ApId.safeParse(match.groups.flowRunId)
+    const parsedWaitpointId = ApId.safeParse(match.groups.waitpointId)
+    if (!parsedFlowRunId.success || !parsedWaitpointId.success || parsedFlowRunId.data !== parentRunId) {
+        return undefined
+    }
+    if (isNil(match.groups.slotId)) {
+        return { url, proof: { waitpointId: parsedWaitpointId.data } }
+    }
+    const parsedSlotId = ApId.safeParse(match.groups.slotId)
+    if (!parsedSlotId.success) {
+        return undefined
+    }
+    return { url, proof: { waitpointId: parsedWaitpointId.data, slotId: parsedSlotId.data } }
+}
+
+/**
+ * The exact value a `callableFlow` run receives as its trigger output, read before anything is
+ * converted or stored: a sub-flow is only ever called with a JSON object body, so a multipart,
+ * binary or non-object body yields `undefined` and the caller is refused before `convertBody` can
+ * save a single file for it.
+ */
+export function extractCallableFlowBody(request: Pick<FastifyRequest, 'isMultipart' | 'body'>): Record<string, unknown> | undefined {
+    if (request.isMultipart()) {
+        return undefined
+    }
+    return isJsonObject(request.body) ? request.body : undefined
 }
 
 // `ap-parent-run-locale` reaches here from two kinds of caller: our own queue-mode `callFlow`
@@ -108,27 +157,18 @@ function extractParentWaitpointProofFromBody({ body, parentRunId }: ExtractParen
     if (!parsedBody.success) {
         return undefined
     }
-    const { data: url } = tryCatchSync(() => new URL(parsedBody.data.callbackUrl))
-    if (isNil(url)) {
-        return undefined
-    }
-    const match = CALLBACK_URL_WAITPOINT_PATH_PATTERN.exec(url.pathname)
-    if (isNil(match) || isNil(match.groups)) {
-        return undefined
-    }
-    const parsedFlowRunId = ApId.safeParse(match.groups.flowRunId)
-    const parsedWaitpointId = ApId.safeParse(match.groups.waitpointId)
-    if (!parsedFlowRunId.success || !parsedWaitpointId.success || parsedFlowRunId.data !== parentRunId) {
-        return undefined
-    }
-    if (isNil(match.groups.slotId)) {
-        return { waitpointId: parsedWaitpointId.data }
-    }
-    const parsedSlotId = ApId.safeParse(match.groups.slotId)
-    if (!parsedSlotId.success) {
-        return undefined
-    }
-    return { waitpointId: parsedWaitpointId.data, slotId: parsedSlotId.data }
+    return parseCallbackUrlProof({ callbackUrl: parsedBody.data.callbackUrl, parentRunId })?.proof
+}
+
+// The parent run token is an engine credential for the calling run (ADR-0007). It is checked from
+// the request itself and must never become part of what a flow receives or stores, whatever the
+// target flow's trigger is.
+function withoutParentRunToken(headers: Record<string, string>): Record<string, string> {
+    return Object.fromEntries(Object.entries(headers).filter(([name]) => name.toLowerCase() !== PARENT_RUN_TOKEN_HEADER))
+}
+
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+    return typeof value === 'object' && value !== null && !Array.isArray(value) && !Buffer.isBuffer(value)
 }
 
 async function convertBody(
@@ -224,6 +264,14 @@ async function saveStepFileAndConstructUrl(params: SaveStepFileParams): Promise<
     })
 }
 
+type ExtractedRequestHeaders = Pick<FlowRun, 'parentRunId' | 'failParentOnFailure'> & {
+    parentWaitpointId?: string
+    parentSlotId?: string
+    inheritedRunLocale?: string
+    parentRunToken?: string
+    callableFlowBody: () => Record<string, unknown> | undefined
+}
+
 type ExtractParentWaitpointIdFromBodyParams = {
     body: unknown
     parentRunId: string | undefined
@@ -232,6 +280,16 @@ type ExtractParentWaitpointIdFromBodyParams = {
 type ParentWaitpointProof = {
     waitpointId: string
     slotId?: string
+}
+
+type ParseCallbackUrlProofParams = {
+    callbackUrl: string
+    parentRunId: string
+}
+
+type ParsedCallbackUrlProof = {
+    url: URL
+    proof: ParentWaitpointProof
 }
 
 type SaveMultipartFileAsUrlParams = {

@@ -5,7 +5,7 @@ import { securityAccess } from '../../../core/security/authorization/fastify-sec
 import { domainHelper } from '../../../helper/domain-helper'
 import { system } from '../../../helper/system/system'
 import { AppSystemProp } from '../../../helper/system/system-props'
-import { waitpointService } from './waitpoint-service'
+import { buildWaitpointResumePath, waitpointService } from './waitpoint-service'
 import { WaitpointSlotStatus, WaitpointStatus } from './waitpoint-types'
 
 export const waitpointController: FastifyPluginAsyncZod = async (app) => {
@@ -50,15 +50,17 @@ export const waitpointController: FastifyPluginAsyncZod = async (app) => {
         // getInternalApiUrl (AppSystemProp.INTERNAL_URL, e.g. AP_INTERNAL_URL
         // =http://app:80 set by run.sh) is exactly the address other
         // containers in the same deployment already use to reach the app.
-        const resumeUrlPath = { path: `v1/flow-runs/${flowRunId}/waitpoints/${waitpoint.id}` }
-        const resumeUrl = internal
-            ? await domainHelper.getInternalApiUrl(resumeUrlPath)
-            : await domainHelper.getPublicApiUrl(resumeUrlPath)
+        // The callable-flow ingress rebuilds these same paths to verify a Call Flow callback (ADR-0007).
+        const buildResumeUrl = (slotId?: string): Promise<string> => {
+            const resumeUrlPath = { path: buildWaitpointResumePath({ flowRunId, waitpointId: waitpoint.id, slotId }) }
+            return internal ? domainHelper.getInternalApiUrl(resumeUrlPath) : domainHelper.getPublicApiUrl(resumeUrlPath)
+        }
+        const resumeUrl = await buildResumeUrl()
         return reply.status(StatusCodes.CREATED).send({
             id: waitpoint.id,
             resumeUrl,
             ...(isNil(join) ? {} : {
-                slotResumeUrls: slots.map((slot) => `${resumeUrl}/slots/${slot.id}`),
+                slotResumeUrls: await Promise.all(slots.map((slot) => buildResumeUrl(slot.id))),
                 // A replayed step gets its own join back: these slots already have a child or an
                 // answer — all of them once the join has completed — and must not be dispatched again.
                 dispatchedSlots: slots

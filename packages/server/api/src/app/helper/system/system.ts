@@ -107,6 +107,11 @@ const systemPropDefaultValues: Partial<Record<SystemProp, string>> = {
     // time. See webhook-backpressure-service.ts for the trip point.
     [AppSystemProp.SYNC_WEBHOOK_BACKPRESSURE_ENABLED]: 'true',
     [AppSystemProp.SYNC_WEBHOOK_BACKPRESSURE_RETRY_AFTER_SECONDS]: '5',
+    // ADR-0007: a Call Flow step pinned before the release that sends the parent run token, and
+    // that does not wait for the response, is vouched for by nothing but the parent run id, so it
+    // is refused by default. An operator may turn it on while re-publishing such steps on that
+    // release, accepting that gap for the time it is on.
+    [AppSystemProp.CALLABLE_FLOW_LEGACY_FIRE_AND_FORGET_ENABLED]: 'false',
     // LDAP reconcile (`.agents/features/ldap.md` Phase 2): hourly by default, disable-able via
     // `LDAP_RECONCILE_ENABLED=false`. The handler itself re-reads `LDAP_RECONCILE_ENABLED` on every
     // tick rather than this job being conditionally registered, so toggling it takes effect on the
