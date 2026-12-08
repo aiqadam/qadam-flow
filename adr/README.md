@@ -113,4 +113,4 @@ Immutability of accepted ADRs is checked in review.
 | [`0005`](0005-store-trusts-npm-signature-not-release-age.md) | The versioned store trusts the npm signature over an exact pin, not release age; versions resolve from the catalogue or the store | `accepted` |
 | [`0006`](0006-framework-owns-opaque-tool-and-language-model-types.md) | `qadams-framework` owns opaque `Tool`/`LanguageModel` placeholder types instead of re-exporting `ai`'s | `proposed` |
 | [`0007`](0007-callable-flows-start-from-a-webhook-only-for-a-verified-parent-run.md) | A callable flow starts from a webhook only for a verified parent run | `accepted` |
-| [`0008`](0008-a-compatibility-floor-may-name-a-snapshot-of-the-next-release.md) | A compatibility floor may name a snapshot of the next release | `proposed` |
+| [`0008`](0008-a-compatibility-floor-may-name-a-snapshot-of-the-next-release.md) | A compatibility floor may name a snapshot of the next release | `accepted` |
