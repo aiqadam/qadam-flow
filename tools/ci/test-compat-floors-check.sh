@@ -71,6 +71,27 @@ expect 1 'the effective floor is compared against the ceiling' "$(tree clamp-cei
 d="$(tree clamp-gone 2.0.0 '')"; printf 'export const SOMETHING_ELSE = 1;\n' > "$d/packages/qadams/framework/src/lib/context/versioning.ts"
 expect 2 'a framework without the clamp constant -> UNKNOWN, not a guess' "$d" 'UNKNOWN'
 
+echo "== a snapshot of the release this tree ships in (ADR-0008) =="
+# next <dir> <level>: give the tree the platform manifest and changesets compute-main-version reads,
+# with one pending platform changeset of <level> (none: no changeset).
+next() {
+  local dir="$1" version
+  version="$(node -p "require('$1/package.json').version")"
+  mkdir -p "$dir/packages/platform" "$dir/.changeset"
+  printf '{ "name": "@aiqadam/platform", "version": "%s", "private": true }\n' "$version" > "$dir/packages/platform/package.json"
+  printf '{ "baseBranch": "main", "privatePackages": { "version": true, "tag": false }, "ignore": [] }\n' > "$dir/.changeset/config.json"
+  printf '# Changesets\n' > "$dir/.changeset/README.md"
+  if [ "$2" != none ]; then printf -- '---\n"@aiqadam/platform": %s\n---\n\nA change.\n' "$2" > "$dir/.changeset/change.md"; fi
+  printf '%s\n' "$dir"
+}
+expect 0 'a snapshot floor of the pending major' "$(next "$(tree snap-major 1.1.0 "  minimumSupportedRelease: '2.0.0-main.2629',")" major)" 'OK'
+expect 0 'a snapshot floor of the next patch when nothing is pending' "$(next "$(tree snap-patch 1.1.0 "  minimumSupportedRelease: '1.1.1-main.5',")" none)" 'OK'
+expect 1 'a snapshot of a release past the next one' "$(next "$(tree snap-far 1.1.0 "  minimumSupportedRelease: '3.0.0-main.1',")" major)" 'effective minimumSupportedRelease 3.0.0-main.1 (declared) is above the platform version 1.1.0'
+expect 1 'a snapshot of the next minor while a major is pending' "$(next "$(tree snap-minor 1.1.0 "  minimumSupportedRelease: '1.2.0-main.9',")" major)" 'is above the platform version 1.1.0'
+expect 1 'the next release itself is still above the last release' "$(next "$(tree snap-release 1.1.0 "  minimumSupportedRelease: '2.0.0',")" major)" 'effective minimumSupportedRelease 2.0.0 (declared) is above the platform version 1.1.0'
+expect 1 'a prerelease that is not a snapshot' "$(next "$(tree snap-rc 1.1.0 "  minimumSupportedRelease: '2.0.0-rc.1',")" major)" 'is above the platform version 1.1.0'
+expect 2 'a snapshot floor without a readable release plan -> UNKNOWN' "$(tree snap-noplan 1.1.0 "  minimumSupportedRelease: '2.0.0-main.2629',")" 'UNKNOWN'
+
 echo "== UNKNOWN =="
 d="$(tree no-version 2.0.0 '')"; printf '{ "name": "qadam-flow" }\n' > "$d/package.json"
 expect 2 'root package.json without a version' "$d" 'UNKNOWN'

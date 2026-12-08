@@ -4,6 +4,7 @@ import {
   EventPayload,
   ParseEventResponse,
   QadamCategory,
+  qadamVersionParser,
 } from '@aiqadam/shared';
 import { QadamBase, QadamMetadata} from './qadam-metadata';
 import { QadamAuthProperty } from './property/authentication';
@@ -32,7 +33,7 @@ export class Qadam<Auth extends QadamAuthProperty | QadamAuthProperty[] | undefi
     public readonly maximumSupportedRelease?: string,
     public readonly description = '',
   ) {
-    if (!isValidSimpleSemver(minimumSupportedRelease) || isSemverLessThan(minimumSupportedRelease, MINIMUM_SUPPORTED_RELEASE_AFTER_LATEST_CONTEXT_VERSION)) {
+    if (!isValidFloor(minimumSupportedRelease) || isSemverLessThan(minimumSupportedRelease, MINIMUM_SUPPORTED_RELEASE_AFTER_LATEST_CONTEXT_VERSION)) {
       this.minimumSupportedRelease = MINIMUM_SUPPORTED_RELEASE_AFTER_LATEST_CONTEXT_VERSION;
     }
     actions.forEach((action) => (this._actions[action.name] = action));
@@ -129,15 +130,24 @@ type BackwardCompatibleQadamMetadata = Omit<QadamMetadata, 'name' | 'version' | 
   i18n?: QadamMetadata['i18n']
 }
 
-function isValidSimpleSemver(version: string): boolean {
-  return /^\d+\.\d+\.\d+$/.test(version);
+// A floor is a release `x.y.z` or a snapshot `x.y.z-main.<n>` of the release a qadam ships in
+// (ADR-0008). Anything else falls back to the framework's floor. Replacing a snapshot floor with
+// that lower floor would silently offer the qadam to releases it does not support.
+function isValidFloor(version: string): boolean {
+  return qadamVersionParser.parse({ version }) !== null;
 }
 
+// Semver order for the two forms: by x.y.z, then a snapshot below its release, then by <n>.
 function isSemverLessThan(a: string, b: string): boolean {
-  const [a1, a2, a3] = a.split('.').map(Number);
-  const [b1, b2, b3] = b.split('.').map(Number);
-  if (a1 !== b1) return a1 < b1;
-  if (a2 !== b2) return a2 < b2;
-  return a3 < b3;
+  const pa = qadamVersionParser.parse({ version: a });
+  const pb = qadamVersionParser.parse({ version: b });
+  if (pa === null || pb === null) return false;
+  if (pa.major !== pb.major) return pa.major < pb.major;
+  if (pa.minor !== pb.minor) return pa.minor < pb.minor;
+  if (pa.patch !== pb.patch) return pa.patch < pb.patch;
+  if (pa.snapshot === pb.snapshot) return false;
+  if (pa.snapshot === null) return false;
+  if (pb.snapshot === null) return true;
+  return pa.snapshot < pb.snapshot;
 }
 

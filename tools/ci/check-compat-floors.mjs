@@ -20,6 +20,13 @@
 // platform it ships in, which is how the inherited Activepieces floor once emptied
 // `GET /api/v1/qadams` (#776).
 //
+// One exception (ADR-0008): a floor may name a snapshot `<next>-main.<n>` of the release this tree
+// ships in, `<next>` as compute-main-version.mjs derives it from the pending changesets. Such a floor
+// is above the last release, yet it is not hidden from the release it ships in (`<next>` is above
+// any `<next>-main.<n>`), and an image built from `main` at or after build <n> offers it too, which
+// a plain `<next>` floor would not (`<next>-main.<n>` sorts below `<next>`). A snapshot of any other
+// release is still a failure.
+//
 // Both values must also be string literals holding valid semver: the server compares them with
 // semver, and a value this script cannot read statically is one nobody can audit (#800's floor
 // audit). A non-literal value is a failure, not a skip.
@@ -37,6 +44,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import semver from 'semver'
 import ts from 'typescript'
+import { nextPlatformRelease } from './compute-main-version.mjs'
 
 const QADAM_ROOTS = ['packages/qadams/core', 'packages/qadams/community']
 const CLAMP_FILE = 'packages/qadams/framework/src/lib/context/versioning.ts'
@@ -74,6 +82,15 @@ const main = () => {
 
   const problems = []
   let declaring = 0
+  let next
+  const isSnapshotOfNext = ({ version }) => {
+    const prerelease = semver.prerelease(version)
+    if (prerelease?.length !== 2 || prerelease[0] !== 'main' || typeof prerelease[1] !== 'number') {
+      return false
+    }
+    next ??= nextPlatformRelease({ root })
+    return next.error === undefined && `${semver.major(version)}.${semver.minor(version)}.${semver.patch(version)}` === next.next
+  }
   for (const dir of qadamDirs) {
     const floors = readFloors({ dir })
     const rel = path.relative(root, dir)
@@ -84,7 +101,7 @@ const main = () => {
       declaring++
     }
     const effectiveMin = floors.min && semver.gt(floors.min, clamp) ? floors.min : clamp
-    if (semver.gt(effectiveMin, platform)) {
+    if (semver.gt(effectiveMin, platform) && !isSnapshotOfNext({ version: effectiveMin })) {
       const how = effectiveMin === floors.min ? 'declared' : `the framework's floor (${CLAMP_CONSTANT}; declared ${floors.min ?? 'nothing'})`
       problems.push(`${rel}: effective minimumSupportedRelease ${effectiveMin} (${how}) is above the platform version ${platform} — this qadam would be hidden from the catalogue of the release it ships in`)
     }
@@ -96,6 +113,11 @@ const main = () => {
     }
   }
 
+  if (next?.error !== undefined) {
+    console.error(`[check-compat-floors] UNKNOWN — a floor names a snapshot, but the release this tree ships in cannot be computed: ${next.error}`)
+    process.exitCode = 2
+    return
+  }
   if (problems.length === 0) {
     console.log(`[check-compat-floors] OK — ${qadamDirs.length} qadams (${declaring} declare a floor or ceiling; the framework raises any floor below ${clamp} to ${clamp}), all consistent with platform ${platform}.`)
     return

@@ -45,6 +45,10 @@ const COUNTER = /^(0|[1-9]\d*)$/
 
 export const isBuildCounter = ({ counter }) => COUNTER.test(counter ?? '')
 
+// `{ released, level, next }` or `{ error }` — the release this tree ships in. check-compat-floors
+// reads it to accept a floor that names a snapshot of that release (ADR-0008).
+export const nextPlatformRelease = ({ root }) => compute({ root })
+
 const main = () => {
   const args = parseArgs({ argv: process.argv.slice(2) })
   if (args.error) {
