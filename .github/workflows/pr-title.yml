@@ -1,7 +1,10 @@
 name: PR Title
 
 on:
-  pull_request_target:
+  # `pull_request`, not `pull_request_target`: the check only reads the PR title, so it needs no
+  # access to secrets or a write token, and `pull_request_target` runs stopped starting here on
+  # 2026-12-03 (startup_failure on every PR), which blocked every merge on this required check.
+  pull_request:
     types:
       - opened
       - edited
