@@ -53,8 +53,8 @@ const EXPRESSION = Symbol('expression')
  * `@aiqadam/qadam-subflows` 0.5.0 they send the calling engine's token, which proves the parent run.
  * Steps pin exact qadam versions, so a step pinned before that release can only be verified from
  * what it already sends (`ap-parent-run-id` and `body.callbackUrl`). The weakest case, a legacy
- * call that does not wait for the response, can be switched off with
- * `AP_CALLABLE_FLOW_LEGACY_FIRE_AND_FORGET_ENABLED`.
+ * call that does not wait for the response, is refused unless the operator turns
+ * `AP_CALLABLE_FLOW_LEGACY_FIRE_AND_FORGET_ENABLED` on.
  */
 export const callableFlowIngress = (log: FastifyBaseLogger) => ({
     isCallableFlowTrigger,
@@ -119,8 +119,9 @@ export const callableFlowIngress = (log: FastifyBaseLogger) => ({
             return refused('parent_token_required')
         }
         const verdict = await verifyCallShape({ body, callSteps, proof, parentRunId, projectId: flow.projectId, log })
-        if (verdict.verified && proof === 'legacy') {
-            noteLegacyProof({ parentFlowId, parentVersionId: parent.flowVersionId, flowId: flow.id, log })
+        const refusedBySwitch = !verdict.verified && verdict.reason === 'parent_token_required'
+        if (proof === 'legacy' && (verdict.verified || refusedBySwitch)) {
+            noteLegacyProof({ parentFlowId, parentVersionId: parent.flowVersionId, flowId: flow.id, refusedBySwitch, log })
         }
         return verdict
     },
@@ -164,15 +165,20 @@ async function resolveParentProof({ parentRunToken, parentRunId, projectId, log 
     return owned ? 'token' : 'refused'
 }
 
-// Once per parent version and target, so an operator can find the flows to re-publish before
-// turning the legacy fire-and-forget proof off, without a line for every call.
-function noteLegacyProof({ parentFlowId, parentVersionId, flowId, log }: NoteLegacyProofParams): void {
-    const key = `${parentVersionId}:${flowId}`
+// Once per parent version, target and outcome, so an operator can find the flows to re-publish
+// on 0.5.0 (the ones the switch now refuses, and the ones that would break if it were turned back
+// off), without a line for every call.
+function noteLegacyProof({ parentFlowId, parentVersionId, flowId, refusedBySwitch, log }: NoteLegacyProofParams): void {
+    const key = `${parentVersionId}:${flowId}:${refusedBySwitch}`
     if (LEGACY_PROOF_NOTED.has(key)) {
         return
     }
     LEGACY_PROOF_NOTED.set(key, true)
-    log.warn({ parentFlowId, parentVersionId, flowId }, '[callableFlowIngress] A Call Flow step pinned before @aiqadam/qadam-subflows 0.5.0 called a callable flow; re-publish the parent on 0.5.0 or later before turning AP_CALLABLE_FLOW_LEGACY_FIRE_AND_FORGET_ENABLED off')
+    if (refusedBySwitch) {
+        log.warn({ parentFlowId, parentVersionId, flowId }, '[callableFlowIngress] Refused a call that does not wait for the response from a Call Flow step pinned before @aiqadam/qadam-subflows 0.5.0 (AP_CALLABLE_FLOW_LEGACY_FIRE_AND_FORGET_ENABLED is off); re-publish the parent on 0.5.0 or later')
+        return
+    }
+    log.warn({ parentFlowId, parentVersionId, flowId }, '[callableFlowIngress] A Call Flow step pinned before @aiqadam/qadam-subflows 0.5.0 called a callable flow; re-publish the parent on 0.5.0 or later, so AP_CALLABLE_FLOW_LEGACY_FIRE_AND_FORGET_ENABLED can stay off')
 }
 
 function isCallableFlowTrigger(trigger: FlowTrigger): boolean {
@@ -421,6 +427,7 @@ type NoteLegacyProofParams = {
     parentFlowId: string
     parentVersionId: string
     flowId: string
+    refusedBySwitch: boolean
     log: FastifyBaseLogger
 }
 

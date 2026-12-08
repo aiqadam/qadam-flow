@@ -49,15 +49,17 @@ the flow id ([#1067](https://github.com/aiqadam/qadam-flow/issues/1067), ADR-000
 when a running flow in the same project calls it from a Call Flow step that targets it. Any other
 request gets `404`, the same answer as a disabled flow, and no run is created.
 
-- **Call Flow and Call Flow for Each keep working without re-publishing**, in queue mode and in
-  inline mode. From `@aiqadam/qadam-subflows` 0.5.0 (which requires this release) a queue-mode
-  step also sends the calling run's engine token, which proves the caller outright. A step pinned to an older version can only be
-  checked from what it already sends, which leaves a narrow gap: whoever knows the id of an
-  unfinished parent run whose step calls the sub-flow without waiting for the response can start
-  that sub-flow. To close it, re-publish such parents on subflows 0.5.0 or later (the server logs a
-  warning naming each parent flow that still needs it), then set
-  `AP_CALLABLE_FLOW_LEGACY_FIRE_AND_FORGET_ENABLED=false`. An older step that waits for the response
-  keeps working after that: its callback URL names a waitpoint only that step created.
+- **Inline mode, and queue mode that waits for the response, keep working without
+  re-publishing.** From `@aiqadam/qadam-subflows` 0.5.0 (which requires this release) a queue-mode
+  step also sends the calling run's engine token, which proves the caller outright. A step pinned
+  to an older version can only be checked from what it already sends. A waiting call is checked by
+  its callback URL, which names a waitpoint only that step created.
+- **A queue-mode Call Flow step pinned before subflows 0.5.0 that does not wait for the response
+  stops working until you re-publish its flow on 0.5.0 or later.** Such a call carries nothing but
+  the parent run id, so whoever knows the id of an unfinished parent run could start the sub-flow,
+  and it is refused. The server logs a warning naming each parent flow whose call it refused. As a
+  stopgap while you re-publish, `AP_CALLABLE_FLOW_LEGACY_FIRE_AND_FORGET_ENABLED=true` accepts such
+  calls again, with that gap open for as long as it is set.
 - **Testing a sub-flow in the builder is unchanged**: the trigger's test uses its **Sample Data**, not
   the webhook URL.
 - **Anything that called a sub-flow's webhook URL itself** — a script, another system, or a curl

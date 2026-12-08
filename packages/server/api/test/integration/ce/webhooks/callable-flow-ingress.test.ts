@@ -36,12 +36,18 @@ const TERMINAL_STATUSES = Object.values(FlowRunStatus).filter((status) => isFlow
 const IN_PROGRESS_STATUSES = Object.values(FlowRunStatus).filter((status) => !isFlowRunStateTerminal({ status, ignoreInternalError: false }))
 
 let app: FastifyInstance | null = null
+const LEGACY_SWITCH = 'AP_CALLABLE_FLOW_LEGACY_FIRE_AND_FORGET_ENABLED'
+const legacySwitchBefore = process.env[LEGACY_SWITCH]
 
 beforeAll(async () => {
     app = await setupTestEnvironment()
+    // Most cases below check the legacy proof itself, including calls that do not wait, so they
+    // run with the switch on. The switch's own cases unset it to check the default (off).
+    process.env[LEGACY_SWITCH] = 'true'
 })
 
 afterAll(async () => {
+    restoreEnv({ key: LEGACY_SWITCH, value: legacySwitchBefore })
     await teardownTestEnvironment()
 })
 
@@ -604,12 +610,15 @@ describe('Webhook ingress: callable flows start only for a verified parent run (
             expect(response.statusCode).toBe(404)
         })
 
-        it('refuses a legacy call that does not wait once the switch is off, and still accepts a token call', async () => {
+        it.each([
+            ['by default (switch unset)', undefined],
+            ['with the switch set to false', 'false'],
+        ] as const)('refuses a legacy call that does not wait %s, and still accepts a token call', async (_label, value) => {
             const { mockProject, mockPlatform } = await mockAndSaveBasicSetup()
             const callable = await createCallableFlow({ projectId: mockProject.id })
             const parent = await createParentRun({ projectId: mockProject.id, target: { externalId: callable.externalId } })
-            const previous = process.env.AP_CALLABLE_FLOW_LEGACY_FIRE_AND_FORGET_ENABLED
-            process.env.AP_CALLABLE_FLOW_LEGACY_FIRE_AND_FORGET_ENABLED = 'false'
+            const previous = process.env[LEGACY_SWITCH]
+            restoreEnv({ key: LEGACY_SWITCH, value })
             try {
                 const withoutToken = await postWebhook({ path: `/api/v1/webhooks/${callable.id}`, parentRunId: parent.runId, payload: { data: {} } })
                 const withToken = await postWebhook({
@@ -623,25 +632,25 @@ describe('Webhook ingress: callable flows start only for a verified parent run (
                 expect(withToken.statusCode).toBe(200)
             }
             finally {
-                restoreEnv({ key: 'AP_CALLABLE_FLOW_LEGACY_FIRE_AND_FORGET_ENABLED', value: previous })
+                restoreEnv({ key: LEGACY_SWITCH, value: previous })
             }
         })
 
-        it('keeps accepting a legacy waiting call, which carries its own proof, once the switch is off', async () => {
+        it('keeps accepting a legacy waiting call, which carries its own proof, with the switch off by default', async () => {
             const { mockProject } = await mockAndSaveBasicSetup()
             const callable = await createCallableFlow({ projectId: mockProject.id })
             const parent = await createParentRun({ projectId: mockProject.id, target: { externalId: callable.externalId }, waitForResponse: true })
             const waitpointId = await createWebhookWaitpoint({ parentRunId: parent.runId, projectId: mockProject.id, stepName: CALL_STEP_NAME })
             const callbackUrl = await domainHelper.getInternalApiUrl({ path: `v1/flow-runs/${parent.runId}/waitpoints/${waitpointId}` })
-            const previous = process.env.AP_CALLABLE_FLOW_LEGACY_FIRE_AND_FORGET_ENABLED
-            process.env.AP_CALLABLE_FLOW_LEGACY_FIRE_AND_FORGET_ENABLED = 'false'
+            const previous = process.env[LEGACY_SWITCH]
+            delete process.env[LEGACY_SWITCH]
             try {
                 const response = await postWebhook({ path: `/api/v1/webhooks/${callable.id}`, parentRunId: parent.runId, payload: { data: {}, callbackUrl } })
 
                 expect(response.statusCode).toBe(200)
             }
             finally {
-                restoreEnv({ key: 'AP_CALLABLE_FLOW_LEGACY_FIRE_AND_FORGET_ENABLED', value: previous })
+                restoreEnv({ key: LEGACY_SWITCH, value: previous })
             }
         })
     })
