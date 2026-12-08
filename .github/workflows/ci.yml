@@ -890,6 +890,18 @@ jobs:
             -D "cn=admin,dc=planetexpress,dc=com" -w GoodNewsEveryone \
             -s "correct-horse-battery-staple" "cn=Philip J. Fry,ou=people,dc=planetexpress,dc=com"
 
+      # The suite runs as the build it tests: the image stamps `<next>-main.<n>` into the root
+      # package.json (ADR-0001, #798), and `apVersionUtil.getCurrentRelease()` reads it to decide
+      # which bundled qadams this release may run. Unstamped, the suite runs as the last release
+      # and hides any qadam whose floor names a snapshot of the next one (ADR-0008), e.g.
+      # `@aiqadam/qadam-subflows` 0.5.0 (`2.0.0-main.2629`), so the subflow e2e tests fail. A local
+      # run needs the same stamp: `node tools/scripts/stamp-platform-version.mjs "$(node
+      # tools/ci/compute-main-version.mjs --counter <n>)"`, then `git checkout -- package.json`.
+      - name: Stamp the platform version of this build
+        run: |
+          version="$(node tools/ci/compute-main-version.mjs --counter "$GITHUB_RUN_NUMBER")"
+          node tools/scripts/stamp-platform-version.mjs "$version"
+
       # #59 is resolved — check-migrations no longer false-positives on a clean
       # baseline, so run the full test-api gate (check-migrations + test-ce),
       # matching the root `test-api` script.
