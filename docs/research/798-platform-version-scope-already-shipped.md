@@ -1,4 +1,4 @@
-# #798 — "Platform version: last-released root version, -main.<n> prereleases, image tag scheme, tag v2.0.0": every in-scope item is already implemented or already blocked on a maintainer action
+# #798 — "Platform version: last-released root version, `-main.<n>` prereleases, image tag scheme, tag v2.0.0": every in-scope item is already implemented or already blocked on a maintainer action
 
 **Status:** no code change required in this ticket's own scope.
 **Investigated:** 2026-11-08, on `agent/798-platform-version-last-released-root-vers`
