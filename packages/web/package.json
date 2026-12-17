@@ -136,7 +136,7 @@
     "@vitejs/plugin-react": "6.1.2",
     "jsdom": "31.0.0",
     "tailwindcss": "4.3.5",
-    "vite": "8.3.6",
+    "vite": "8.3.7",
     "vite-plugin-checker": "0.14.5",
     "vite-tsconfig-paths": "6.1.1",
     "vitest": "4.1.12"
