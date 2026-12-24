@@ -62,7 +62,7 @@
   "dependencies": {
     "@logtail/pino": "0.5.12",
     "@rollup/wasm-node": "4.21.2",
-    "axios": "1.20.0",
+    "axios": "1.22.0",
     "dotenv": "17.2.3",
     "eslint-plugin-unused-imports": "4.4.1",
     "http-status-codes": "2.2.0",
